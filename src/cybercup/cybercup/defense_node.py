@@ -8,7 +8,6 @@ import math
 from sensor_msgs.msg import Image, LaserScan
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
-from std_srvs.srv import Empty
 from enum import Enum
 from .utils.mymaths import euler_from_quaternion, normalize_angle
 
@@ -16,9 +15,7 @@ from .utils.mymaths import euler_from_quaternion, normalize_angle
 class DefenseState(Enum):
     IDLE = 0  # Stay at the origin
     FOLLOWING = 1  # Follow the incoming ball
-    ALIGNING = (
-        2  # Align to the incoming ball to find an appropriate angle for countering
-    )
+    ALIGNING = 2  # Align to the incoming ball to find an appropriate angle for countering
     COUNTERING = 3  # Counter the incoming ball back
     RETREATING = 4  # Retreat to the original position after countering
     STARING = 5  # Gaze at the incoming ball before it's too close
@@ -28,7 +25,7 @@ class DefenseNode(Node):
     def __init__(self):
         super().__init__("defense_node")
         self.__declare_params()
-        self.__ros2__init()
+        self.__ros2_init()
         self.get_logger().info("Defense Node initialized.")
 
     def __declare_params(self):
@@ -73,9 +70,9 @@ class DefenseNode(Node):
         self.target_area_threshold = self.declare_parameter(
             "target_area_threshold", 3000
         ).value
-        self.marker_area_threshold = self.declare_parameter(
-            "marker_area_threshold", 1000
-        ).value
+        # self.marker_area_threshold = self.declare_parameter(
+        #     "marker_area_threshold", 1000
+        # ).value
         self.max_v = self.declare_parameter("max_v", 1.0).value
         self.max_w = self.declare_parameter("max_w", 1.5).value
         self.K_v = self.declare_parameter("K_v", 0.005).value
@@ -123,7 +120,7 @@ class DefenseNode(Node):
 
         self.get_logger().info("Parameters initialized.")
 
-    def __ros2__init(self):
+    def __ros2_init(self):
         """
         Initialize ROS2 components
         """
