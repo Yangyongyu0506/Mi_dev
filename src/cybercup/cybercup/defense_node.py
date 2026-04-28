@@ -68,20 +68,20 @@ class DefenseNode(Node):
         # self.marker_lower_hsv = np.array(self.declare_parameter('marker_color_lower_hsv', [0, 0, 0]).value)
 
         self.target_area_threshold = self.declare_parameter(
-            "target_area_threshold", 3000
+            "target_area_threshold", 1000
         ).value
         # self.marker_area_threshold = self.declare_parameter(
         #     "marker_area_threshold", 1000
         # ).value
-        self.max_v = self.declare_parameter("max_v", 1.0).value
-        self.max_w = self.declare_parameter("max_w", 1.5).value
+        self.max_v = self.declare_parameter("max_v", 1.).value
+        self.max_w = self.declare_parameter("max_w", 2.).value
         self.K_v = self.declare_parameter("K_v", 0.005).value
         self.K_dv = self.declare_parameter("K_dv", 0.005).value
         self.K_w = self.declare_parameter("K_w", 0.005).value
         self.K_dw = self.declare_parameter("K_dw", 0.005).value
 
-        self.target_x_proportion = self.declare_parameter("target_x", 0.7).value
-        self.target_y_proportion = self.declare_parameter("target_y", 15 / 16).value
+        self.target_x_proportion = self.declare_parameter("target_x", 0.6).value
+        self.target_y_proportion = self.declare_parameter("target_y", 13 / 16).value
         self.error_x_tolerance = self.declare_parameter("error_x_tolerance", 10).value
         self.error_y_tolerance = self.declare_parameter("error_y_tolerance", 10).value
         self.error_x = 0.0
@@ -100,7 +100,7 @@ class DefenseNode(Node):
 
         # countering params
         self.counter_v = self.declare_parameter("counter_v", 1.0).value
-        self.counter_duration = self.declare_parameter("counter_duration", 1.0).value
+        self.counter_duration = self.declare_parameter("counter_duration", 2.0).value
         self.counter_time_start = 0.0
 
         # retreating params
@@ -161,7 +161,7 @@ class DefenseNode(Node):
         """
         if (
             self.state == DefenseState.COUNTERING
-            or self.state == DefenseState.RETREATING
+            # or self.state == DefenseState.RETREATING
         ):
             return  # do not process images when countering, to avoid interference
         img = self.bridge.imgmsg_to_cv2(msg, desired_encoding="bgr8")
