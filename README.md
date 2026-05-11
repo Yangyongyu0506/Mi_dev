@@ -1169,4 +1169,213 @@ class DefenseState(Enum):
 - Advantages: 
     - The FSM allows the dog to perform various patterns of complex behaviors. For example, the dog will stay at the origin and turn around to look for the ball when it's in IDLE state, it will approach the ball like what the trackball_node does when it's in FOLLOWING state, it will counter the ball back with a fixed velocity for a fixed duration when it's in COUNTERING state, and it will retreat to the original position using a simple P controller when it's in RETREATING state.
 - Defects:
-    - If there are N states reachable, you will need to implement transition logics by the amount of $O(N^2)$ 
+    - If there are N states reachable, I will need to implement transition logics by the amount of $O(N^2)$. Besides, these transition logics will be fairly scattered all over my program. Even though I have moved all the transition logics to the timer callback, I added many bool flags to enable the transitions' conditions check. It will be arduous to all a new state to define a new pattern of behavior too.
+    ```python
+    def timer_callback(self):
+        """
+        Timer callback for updating the robot's state and publishing control commands.
+        """
+        if (
+            self.state != DefenseState.COUNTERING
+            and self.state != DefenseState.RETREATING
+        ):
+            if self.out_of_defense_range:
+                self.state = DefenseState.RETREATING
+                self.get_logger().info(
+                    "Out of defense range, switch to RETREATING state."
+                )
+            elif self.dead_zone_detected:
+                self.state = DefenseState.RETREATING
+                self.get_logger().warn(
+                    "Dead zone detected, switch to RETREATING state."
+                )
+            elif self.target_visible:
+                if self.target_aligned:
+                    if self.state != DefenseState.COUNTERING:
+                        self.state = DefenseState.COUNTERING
+                        self.counter_time_start = (
+                            self.get_clock().now().nanoseconds / 1e9
+                        )
+                        self.get_logger().info(
+                            "Target acquired, switch to COUNTERING state."
+                        )
+                else:
+                    self.state = DefenseState.FOLLOWING
+            elif self.state != DefenseState.IDLE:
+                self.state = DefenseState.RETREATING
+        if self.state == DefenseState.COUNTERING:
+            if (
+                self.get_clock().now().nanoseconds / 1e9 - self.counter_time_start
+                < self.counter_duration
+            ):
+                msg = Twist()
+                msg.linear.x = self.counter_v
+                self.pub_vel.publish(msg)
+            else:
+                self.pub_vel.publish(Twist())  # stop the robot after countering
+                self.state = DefenseState.RETREATING
+                self.get_logger().info(
+                    "Countering finished, switch to RETREATING state."
+                )
+        elif self.state == DefenseState.RETREATING:
+            if self.original_x_y_yaw is None:
+                return  # original position not set yet, cannot retreat
+            error_x = self.original_x_y_yaw[0] - self.pos_now[0]
+            error_y = self.original_x_y_yaw[1] - self.pos_now[1]
+            if (
+                abs(error_x) < self.retreat_position_tolerance
+                and abs(error_y) < self.retreat_position_tolerance
+                and abs(self.error_yaw) < self.retreat_angle_tolerance
+                and self.state != DefenseState.IDLE
+            ):
+                # Reached original position
+                self.state = DefenseState.IDLE
+                self.vel_now = (0.0, 0.0, 0.0)
+                self.pub_vel.publish(Twist())  # stop the robot
+                self.get_logger().info("Retreating finished, switch to IDLE state.")
+            else:
+                vx = self.retreat_Kv * error_x
+                vy = self.retreat_Kv * error_y
+                w = self.retreat_Kw * self.error_yaw
+                vx = np.clip(vx, -self.max_v, self.max_v)
+                vy = np.clip(vy, -self.max_v, self.max_v)
+                w = np.clip(w, -self.max_w, self.max_w)
+                msg = Twist()
+                msg.linear.x = vx * math.cos(self.pos_now[2]) + vy * math.sin(
+                    self.pos_now[2]
+                )  # convert to robot's local frame
+                msg.linear.y = -vx * math.sin(self.pos_now[2]) + vy * math.cos(
+                    self.pos_now[2]
+                )
+                msg.angular.z = w
+                self.pub_vel.publish(msg)
+        elif self.state == DefenseState.FOLLOWING:
+            msg = Twist()
+            msg.linear.x = self.vel_now[0]
+            msg.linear.y = self.vel_now[1]
+            msg.angular.z = self.vel_now[2]
+            self.pub_vel.publish(msg)
+        elif self.state == DefenseState.IDLE:
+            msg = Twist()
+            if math.fabs(self.vel_now[2]) < 0.01:
+                self.vel_now = (0.0, 0.0, self.max_w)
+            if self.error_yaw < -math.pi / 3:
+                self.vel_now = (0.0, 0.0, -self.max_w)
+            elif self.error_yaw > math.pi / 3:
+                self.vel_now = (0.0, 0.0, self.max_w)
+            msg.angular.z = self.vel_now[2]
+            # msg.linear.x = np.random.uniform(- 0.2 * self.max_v, 0.2 * self.max_v) # small random linear velocity to prevent getting stuck
+            self.pub_vel.publish(msg)
+        else:
+            pass
+    ```
+- Possible improvements:
+    - Use behavior tree (BT) to manage behavior patterns instead. This will import some external libraries which are hard to install on Mi.
+#### Pure vision strategy:
+The ball-kicking algorithms are inherited from trackball_node, which means I made no use of VRPN or other global localization methods.
+- Advantages:
+    - The pure vision strategy doesn't rely on any other external apparatus. It doesn't need calibration between the VRPN and the bot. Besides, during the competition, the markers on the dogs will easily get fallen off, which will make the VRPN localization unavailable. The pure vision strategy can still work in this case.
+    - The dog can align to the ball accurately and make effective counterattacks, while VRPN-driven attacks have a greater probability of missing the ball.
+- Defects:
+    - The dog's field of view is limited, and it can't cover the whole arena. If the ball is out of the dog's sight, the dog will have to return to the origin and turn around to look for the ball, which is time-consuming and has little chance of success.
+    - The dog can't see (or identify) the goalposts, so currently vision strategy can only apply to defense but not offense. 
+- Possible improvements:
+    - Use arUco markers to note goalposts and use them as references for the dog to locate itself and the ball. This will enable vision strategy for offense as well.
+    - Fuse vision strategy with VRPN localization to achieve better performance. For example, the dog can use vision strategy to align to the ball and use VRPN localization to navigate around the arena when the ball is out of sight. If VRPN is lost, the dog call fallback to pure vision strategy.
+#### Dead zone detection:
+I made use of LaserScan data to detect if the dog is near the corners or other deadzones. If over a certain proprotion of the scan points are within a certain range, the dog will decide that it's in the deadzone and switch to RETREATING state to get out of the deadzone.
+```python
+def scan_callback(self, msg: LaserScan):
+    """
+    Callback for laser scan messages. Used to detect if the robot is near the dead zone.
+    """
+    ranges = np.array(msg.ranges)
+    valid_ranges = ranges[
+        (ranges >= msg.range_min)
+        & (ranges <= msg.range_max)
+        & (ranges <= self.dead_zone_range)
+    ]
+    if len(ranges) == 0:
+        self.dead_zone_detected = False
+        return
+    self.dead_zone_detected = (
+        len(valid_ranges) / len(ranges) > self.dead_zone_proportion_threshold
+    )
+```
+- Advantages:
+    - The dog can detect if it's in the deadzone and get out of it by retreating to the original position, which can prevent the dog from getting stuck in the corners and increase its survivability. During the competition, I made no reset for the dog due to wall collisions.
+- Defects:
+    - The dog will have a higher chance of missing the ball when it's retreating to get out of the deadzone, which will decrease its defense performance.
+    - This deadzone prevention algorothm is not perfect. If the dog is near the wall, len(valid_ranges) / len(ranges) may not be greater than self.dead_zone_proportion_threshold, which means the dog may fail to detect the deadzone and get stuck in the corner.
+- Possible improvements:
+    - Import multi-factors' decision. For example, if some of the ranges are smaller than a very precarious threshold, we can directly determine that the dog is in the deadzone without calculating the proportion.
+#### Retreating strategy:
+The dog listens from its Odometry data to make a rough estimation of its position and orientation and will decide if it is out of the preset defense range. If the dog is out of the defense range, it will switch to RETREATING state and try to retreat to the original position using a simple P controller.
+```python
+def odom_callback(self, msg: Odometry):
+    """
+    Callback for odometry messages. Used to get the current position and orientation of the robot.
+    """
+    x = msg.pose.pose.position.x
+    y = msg.pose.pose.position.y
+    orientation_q = msg.pose.pose.orientation
+    _, _, yaw = euler_from_quaternion(orientation_q)
+    self.pos_now = (x, y, yaw)
+    if self.original_x_y_yaw is None:
+        self.reset_odom()  # set the original position when the first odom message is received
+    dist = math.hypot(x - self.original_x_y_yaw[0], y - self.original_x_y_yaw[1])
+    self.error_yaw = normalize_angle(self.original_x_y_yaw[2] - self.pos_now[2])
+    self.out_of_defense_range = dist > self.defense_range
+
+...
+
+    elif self.state == DefenseState.RETREATING:
+        if self.original_x_y_yaw is None:
+            return  # original position not set yet, cannot retreat
+        error_x = self.original_x_y_yaw[0] - self.pos_now[0]
+        error_y = self.original_x_y_yaw[1] - self.pos_now[1]
+        if (
+            abs(error_x) < self.retreat_position_tolerance
+            and abs(error_y) < self.retreat_position_tolerance
+            and abs(self.error_yaw) < self.retreat_angle_tolerance
+            and self.state != DefenseState.IDLE
+        ):
+            # Reached original position
+            self.state = DefenseState.IDLE
+            self.vel_now = (0.0, 0.0, 0.0)
+            self.pub_vel.publish(Twist())  # stop the robot
+            self.get_logger().info("Retreating finished, switch to IDLE state.")
+        else:
+            vx = self.retreat_Kv * error_x
+            vy = self.retreat_Kv * error_y
+            w = self.retreat_Kw * self.error_yaw
+            vx = np.clip(vx, -self.max_v, self.max_v)
+            vy = np.clip(vy, -self.max_v, self.max_v)
+            w = np.clip(w, -self.max_w, self.max_w)
+            msg = Twist()
+            msg.linear.x = vx * math.cos(self.pos_now[2]) + vy * math.sin(
+                self.pos_now[2]
+            )  # convert to robot's local frame
+            msg.linear.y = -vx * math.sin(self.pos_now[2]) + vy * math.cos(
+                self.pos_now[2]
+            )
+            msg.angular.z = w
+            self.pub_vel.publish(msg)
+```
+- Advantages:
+    - This strategy is a complimentation to the pure vision strategy. Without retreating strategy, the dog will simply track the ball and may even kick it into its own goal.
+# 2. Personal takeaways, knowledge learned, and reflections on the implementation process
+Through this class, I:
+- Learned how to use ROS2 to implement various algorithms for robot control, including finite state machine, pure vision strategy, dead zone detection, and retreating strategy.
+- Gained experience in using OpenCV for image processing and computer vision tasks, such as color detection and contour analysis.
+- Understood the importance of considering various factors in robot control, such as the robot's position, orientation, and environment, to make informed decisions and achieve better performance.
+- Reflected on the trade-offs between different algorithms and strategies, and how to choose the most suitable one for a given scenario.
+
+Reflections:
+- My strategy idea is too narrow-minded that I discarded VRPN, so I couldn't complete offense logics.
+- Little communication with my teammates, which made our strategy uncoordinated and less effective.
+
+# Feedback and suggestions for the class
+- This class is very helpful and provides a great opportunity for me to practice my ROS2 skills and apply them to a real-world scenario. The competition is also very fun and challenging, which motivates me to learn more and improve my skills.
+- The class may consider emphasizing more on the coordination between dogs in the competition. Besides, it can also consider discussing more about SLAM and navigation algorithms.
+# Special thanks to Ms. Yuqi Bai the teacher and Mr. Jieqian Sun the T.A. for their patient guidance and support throughout the class.
